@@ -1,0 +1,17 @@
+spotify:
+  client-id: ${SPOTIFY_CLIENT_ID}
+  client-secret: ${SPOTIFY_CLIENT_SECRET}
+  refresh-token: ${SPOTIFY_REFRESH_TOKEN}
+  token-url: https://accounts.spotify.com/api/token
+  recently-played-url: https://api.spotify.com/v1/me/player/recently-played?limit=50
+  redirect-uri: ${SPOTIFY_REDIRECT_URI:http://127.0.0.1:8081/spotify/callback}
+
+
+lastfm:
+  api-key: ${LASTFM_API_KEY}
+  api-secret: ${LASTFM_API_SECRET}
+  session-key: ${LASTFM_SESSION_KEY}
+  api-url: https://ws.audioscrobbler.com/2.0/
+
+server:
+  port: ${SERVER_PORT:8081}
