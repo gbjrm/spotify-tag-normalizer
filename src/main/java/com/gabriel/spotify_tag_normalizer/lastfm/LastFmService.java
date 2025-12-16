@@ -1,6 +1,6 @@
 package com.gabriel.spotify_tag_normalizer.lastfm;
 
-import com.gabriel.spotify_tag_normalizer.Track;
+import com.gabriel.spotify_tag_normalizer.domain.PendingTrack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,8 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
-import com.gabriel.spotify_tag_normalizer.normalizer.AlbumNormalizer;
-
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,14 +19,15 @@ import java.util.*;
 @Service
 public class LastFmService {
 
-
-
     private static final Logger log = LoggerFactory.getLogger(LastFmService.class);
 
     private final RestTemplate restTemplate;
 
-    private final AlbumNormalizer albumNormalizer;
-
+    // Você removeu o AlbumNormalizer do construtor, o que está correto,
+    // pois o PendingTrack já está normalizado/corrigido por Alias.
+    public LastFmService(RestTemplateBuilder restTemplateBuilder) {
+        this.restTemplate = restTemplateBuilder.build();
+    }
 
     @Value("${lastfm.api-key}")
     private String apiKey;
@@ -42,48 +41,39 @@ public class LastFmService {
     @Value("${lastfm.api-url:https://ws.audioscrobbler.com/2.0/}")
     private String apiUrl;
 
-    public LastFmService(RestTemplateBuilder restTemplateBuilder, AlbumNormalizer albumNormalizer) {
-        this.restTemplate = restTemplateBuilder.build();
-        this.albumNormalizer = albumNormalizer;
-    }
-
     /**
      * Scrobble de uma única música.
+     * Usa o PendingTrack, que já contém o nome do álbum corrigido/normalizado.
      */
-    public boolean scrobbleTrack(Track track) {
+    public boolean scrobbleTrack(PendingTrack track) {
+        // Assume que PendingTrack tem getArtistName(), getTrackName(), getAlbumName() e getPlayedAt()
 
         try {
-            // usa o AlbumNormalizer pra decidir qual álbum mandar pro Last.fm
-            String normalizedAlbum = albumNormalizer.normalizeAlbum(track);
+            String correctedAlbum = track.getAlbumName();
 
-            // DEBUG: ver o que o Spring está injetando
-            log.info("[LastFm][DEBUG] apiKey='{}', sessionKey='{}'",
-                    apiKey,
-                    sessionKey);
             Map<String, String> params = new HashMap<>();
 
-            // parâmetros obrigatórios da API
+            // Parâmetros obrigatórios da API
             params.put("method", "track.scrobble");
             params.put("api_key", apiKey);
             params.put("sk", sessionKey);
-            params.put("artist", track.getArtist());
-            params.put("track", track.getTitle());
+            params.put("artist", track.getArtistName());
+            params.put("track", track.getTrackName());
 
-            long timestampSeconds = track.getPlayedAtEpochMillis() / 1000L;
+            // Converte Instant para segundos (Last.fm usa Unix Timestamp em segundos)
+            long timestampSeconds = track.getPlayedAt().getEpochSecond();
             params.put("timestamp", String.valueOf(timestampSeconds));
 
-            // opcional: album
-            // opcional: album (sempre usando o normalizado)
-            if (normalizedAlbum != null && !normalizedAlbum.isBlank()) {
-                params.put("album", normalizedAlbum);
+            // Opcional: album
+            if (correctedAlbum != null && !correctedAlbum.isBlank()) {
+                params.put("album", correctedAlbum);
             }
 
-
-            // gera assinatura
+            // Gera assinatura
             String apiSig = buildSignature(params);
             params.put("api_sig", apiSig);
 
-            // formato da resposta
+            // Formato da resposta
             params.put("format", "json");
 
             MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
@@ -100,9 +90,9 @@ public class LastFmService {
 
             if (response.getStatusCode().is2xxSuccessful()) {
                 log.info("[LastFm] Scrobble OK: {} - {} ({}) [{}]",
-                        track.getArtist(),
-                        track.getTitle(),
-                        normalizedAlbum,
+                        track.getArtistName(),
+                        track.getTrackName(),
+                        correctedAlbum,
                         timestampSeconds);
                 log.debug("[LastFm] Resposta: {}", response.getBody());
                 return true;
@@ -116,18 +106,18 @@ public class LastFmService {
 
         } catch (Exception e) {
             log.error("[LastFm] Erro ao scrobblar track: {} - {}",
-                    track.getArtist(), track.getTitle(), e);
+                    track.getArtistName(), track.getTrackName(), e);
             return false;
         }
 
     }
 
     /**
-     * Scrobble de uma lista de músicas (uma por request, por simplicidade).
+     * Scrobble de uma lista de músicas (uma por request, para o Job de Agendamento).
      */
-    public int scrobbleTracks(List<Track> tracks) {
+    public int scrobbleTracks(List<PendingTrack> tracks) {
         int success = 0;
-        for (Track t : tracks) {
+        for (PendingTrack t : tracks) {
             boolean ok = scrobbleTrack(t);
             if (ok) {
                 success++;
@@ -138,11 +128,7 @@ public class LastFmService {
     }
 
     /**
-     * Gera api_sig de acordo com o spec da Last.fm:
-     * - ordenar parâmetros por nome (ASCII)
-     * - concatenar name+value
-     * - append secret no final
-     * - md5 em hex
+     * Gera api_sig de acordo com o spec da Last.fm.
      */
     private String buildSignature(Map<String, String> params) {
         try {

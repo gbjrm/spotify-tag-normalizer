@@ -15,3 +15,8 @@ lastfm:
 
 server:
   port: ${SERVER_PORT:8081}
+
+logging:
+  level:
+    root: WARN
+    com.gabriel.spotify_tag_normalizer: INFO

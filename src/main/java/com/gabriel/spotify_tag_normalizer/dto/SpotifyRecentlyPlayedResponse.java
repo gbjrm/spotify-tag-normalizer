@@ -1,5 +1,7 @@
 package com.gabriel.spotify_tag_normalizer.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.List;
 
 public class SpotifyRecentlyPlayedResponse {
@@ -82,6 +84,10 @@ public class SpotifyRecentlyPlayedResponse {
 
     public static class SpotifyAlbum{
         private String name;
+        // ⭐ NOVO CAMPO
+        // ⭐ GARANTIA DE DESSERIALIZAÇÃO
+        @JsonProperty("images")
+        private List<Image> images;
 
         public String getName() {
             return name;
@@ -89,6 +95,15 @@ public class SpotifyRecentlyPlayedResponse {
 
         public void setName(String name) {
             this.name = name;
+        }
+
+        // ⭐ NOVO GETTER (RESOLVE o erro 'cannot find symbol method getImages()')
+        public List<Image> getImages() {
+            return images;
+        }
+
+        public void setImages(List<Image> images) {
+            this.images = images;
         }
     }
 

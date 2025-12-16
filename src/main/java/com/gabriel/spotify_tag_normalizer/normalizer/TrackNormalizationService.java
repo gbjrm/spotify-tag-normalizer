@@ -1,8 +1,15 @@
 package com.gabriel.spotify_tag_normalizer.normalizer;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.gabriel.spotify_tag_normalizer.Track;
+import com.gabriel.spotify_tag_normalizer.domain.AlbumAlias;
+import com.gabriel.spotify_tag_normalizer.domain.TrackPreferredAlbum;
+import com.gabriel.spotify_tag_normalizer.domain.TrackTitleAlias;
 import com.gabriel.spotify_tag_normalizer.dto.NormalizedTrackDto;
 import com.gabriel.spotify_tag_normalizer.dto.SpotifyRecentlyPlayedResponse;
+import com.gabriel.spotify_tag_normalizer.repository.AlbumAliasRepository;
+import com.gabriel.spotify_tag_normalizer.repository.TrackPreferredAlbumRepository;
+import com.gabriel.spotify_tag_normalizer.repository.TrackTitleAliasRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -13,22 +20,25 @@ import java.util.stream.Collectors;
 @Service
 public class TrackNormalizationService {
 
-    // Map simples: álbum original -> álbum "normalizado" (por ex., deluxe)
+    private static final Logger log = LoggerFactory.getLogger(TrackNormalizationService.class);
+    // Regras hardcoded antigas (opcional)
     private final Map<String, String> albumMappings = new HashMap<>();
 
-    public TrackNormalizationService() {
-        // EXEMPLOS – ajuste como quiser:
-        albumMappings.put("STARFUCKER", "STARFUCKER (Deluxe)");
-        albumMappings.put("Born This Way", "Born This Way (International Special Edition Version)");
-        albumMappings.put("SAWAYAMA", "SAWAYAMA (Deluxe Edition)");
+    private final AlbumAliasRepository albumAliasRepository;
+    private final TrackTitleAliasRepository trackTitleAliasRepository;
+    private final TrackPreferredAlbumRepository trackPreferredAlbumRepository;
 
-        // Pode ir adicionando mais...
+    public TrackNormalizationService(AlbumAliasRepository albumAliasRepository,
+                                     TrackTitleAliasRepository trackTitleAliasRepository,
+                                     TrackPreferredAlbumRepository trackPreferredAlbumRepository) {
+        this.albumAliasRepository = albumAliasRepository;
+        this.trackTitleAliasRepository = trackTitleAliasRepository;
+        this.trackPreferredAlbumRepository = trackPreferredAlbumRepository;
+
+
     }
 
-    /**
-     * Versão original que você já tinha:
-     * normaliza um item da resposta do Spotify e devolve um DTO com original/normalizado.
-     */
+    // Se você ainda usa esse método em algum lugar:
     public NormalizedTrackDto normalize(SpotifyRecentlyPlayedResponse.Item item) {
         var track = item.getTrack();
 
@@ -51,32 +61,60 @@ public class TrackNormalizationService {
         );
     }
 
-    /**
-     * NOVO: normaliza um Track "simples" (nosso modelo interno).
-     * Aqui a gente aplica o mapeamento de álbum e preserva os demais campos.
-     */
     public Track normalizeTrack(Track track) {
         if (track == null) {
             return null;
         }
 
+        String artist        = track.getArtist();
         String originalAlbum = track.getAlbum() != null ? track.getAlbum() : "Unknown Album";
-        String normalizedAlbum = albumMappings.getOrDefault(originalAlbum, originalAlbum);
+        String originalTitle = track.getTitle() != null ? track.getTitle() : "Unknown Title";
 
-        Track normalized = new Track();
-        normalized.setArtist(track.getArtist());
-        normalized.setTitle(track.getTitle());
-        normalized.setAlbum(normalizedAlbum);
-        // preserva o playedAt (importantíssimo pro controle de duplicados)
-        normalized.setPlayedAt(track.getPlayedAt());
+        // ----------------------------------------------------
+        // 1) NORMALIZA PRIMEIRO O TÍTULO (alias + remover sufixos)
+        // ----------------------------------------------------
+        String normalizedTitle = trackTitleAliasRepository
+                .findByArtistNameIgnoreCaseAndOriginalTitleIgnoreCase(artist, originalTitle)
+                .map(TrackTitleAlias::getNormalizedTitle)
+                .orElse(originalTitle);
 
-        return normalized;
+
+        track.setTitle(normalizedTitle); // a partir daqui, o título “oficial” é esse
+
+        // ----------------------------------------------------
+        // 2) DEPOIS decide o ÁLBUM
+        //    2.1) primeiro: TrackPreferredAlbum (regra forte por faixa)
+        //    2.2) se não tiver, cai para alias de álbum / mapping / original
+        // ----------------------------------------------------
+        String normalizedAlbum = trackPreferredAlbumRepository
+                .findByArtistNameIgnoreCaseAndTrackTitleIgnoreCase(artist, normalizedTitle)
+                .map(TrackPreferredAlbum::getPreferredAlbum)
+                .orElseGet(() -> resolveAlbumByAliasOrMapping(artist, originalAlbum));
+
+        track.setAlbum(normalizedAlbum);
+
+        log.info("[NORM] artist='{}' | originalTitle='{}' | finalTitle='{}' | originalAlbum='{}' | finalAlbum='{}'",
+                artist,
+                originalTitle,
+                track.getTitle(),
+                originalAlbum,
+                track.getAlbum());
+
+
+        return track;
+
     }
 
-    /**
-     * NOVO: normaliza uma lista de Track.
-     * É essa versão que o SpotifyPollingJob vai usar.
-     */
+    private String resolveAlbumByAliasOrMapping(String artist, String originalAlbum) {
+        return albumAliasRepository
+                .findByArtistNameIgnoreCaseAndOriginalAlbumIgnoreCase(artist, originalAlbum)
+                .or(() -> albumAliasRepository.findByOriginalAlbumIgnoreCase(originalAlbum))
+                .map(AlbumAlias::getNormalizedAlbum)
+                .orElseGet(() -> albumMappings.getOrDefault(originalAlbum, originalAlbum));
+    }
+
+
+
     public List<Track> normalizeTracks(List<Track> tracks) {
         if (tracks == null) {
             return List.of();

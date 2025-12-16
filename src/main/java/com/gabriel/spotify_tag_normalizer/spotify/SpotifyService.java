@@ -10,7 +10,6 @@ import com.gabriel.spotify_tag_normalizer.dto.SpotifyCurrentlyPlayingResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.*;
-import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Instant;
@@ -29,7 +28,6 @@ public class SpotifyService {
     @Value("${spotify.recently-played-url}")
     private String recentlyPlayedUrl;
 
-    // 👉 URL do currently-playing (tem default, mas pode configurar no application.yml)
     @Value("${spotify.currently-playing-url:https://api.spotify.com/v1/me/player/currently-playing}")
     private String currentlyPlayingUrl;
 
@@ -39,19 +37,16 @@ public class SpotifyService {
         this.spotifyAuthService = spotifyAuthService;
     }
 
-    /**
-     * Busca as últimas faixas tocadas no Spotify usando a API /me/player/recently-played.
-     * O "limit" é controlado pela URL configurada em application.yml
-     * (ex.: https://api.spotify.com/v1/me/player/recently-played?limit=50).
-     */
+    // ----------------------------------------------------------------------------------
+    // MÉTODOS PRINCIPAIS
+    // ----------------------------------------------------------------------------------
+
     public List<Track> getRecentlyPlayed() {
         log.info("Buscando últimas músicas tocadas no Spotify (recently-played)...");
 
         String accessToken = spotifyAuthService.getAccessToken();
-
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(accessToken);
-
         HttpEntity<Void> entity = new HttpEntity<>(headers);
 
         ResponseEntity<SpotifyRecentlyPlayedResponse> response =
@@ -70,35 +65,46 @@ public class SpotifyService {
         List<Track> result = new ArrayList<>();
 
         body.getItems().forEach(item -> {
-            if (item.getTrack() == null) {
+            SpotifyRecentlyPlayedResponse.SpotifyTrack spotifyTrack = item.getTrack();
+            if (spotifyTrack == null) {
                 return;
             }
 
             Track track = new Track();
 
-            // artista principal
-            String artistName = item.getTrack().getArtists() != null
-                    && !item.getTrack().getArtists().isEmpty()
-                    ? item.getTrack().getArtists().get(0).getName()
+            // Artista
+            String artistName = (spotifyTrack.getArtists() != null && !spotifyTrack.getArtists().isEmpty())
+                    ? spotifyTrack.getArtists().get(0).getName()
                     : "Unknown Artist";
-
             track.setArtist(artistName);
-            track.setTitle(item.getTrack().getName());
 
-            if (item.getTrack().getAlbum() != null) {
-                track.setAlbum(item.getTrack().getAlbum().getName());
+            // Título
+            track.setTitle(spotifyTrack.getName());
+
+            // Álbum + capa
+            SpotifyRecentlyPlayedResponse.SpotifyAlbum albumDto = spotifyTrack.getAlbum();
+            if (albumDto != null) {
+                // nome do álbum vindo do Spotify
+                track.setAlbum(albumDto.getName());
+
+                String imageUrl = null;
+                if (albumDto.getImages() != null && !albumDto.getImages().isEmpty()) {
+                    imageUrl = AlbumImageExtractor.getRecentlyPlayedAlbumImageUrl(albumDto);
+                }
+                track.setAlbumImageUrl(imageUrl);
             } else {
                 track.setAlbum("Unknown Album");
+                track.setAlbumImageUrl(null);
             }
 
-            // played_at vindo da API do Spotify (campo ISO 8601)
+            // played_at
             try {
                 if (item.getPlayed_at() != null) {
                     Instant playedAt = Instant.parse(item.getPlayed_at());
                     track.setPlayedAt(playedAt);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("Erro ao fazer parse de played_at: {}", item.getPlayed_at(), e);
             }
 
             result.add(track);
@@ -107,18 +113,14 @@ public class SpotifyService {
         return result;
     }
 
-    /**
-     * Retorna a faixa que está tocando AGORA no Spotify (ou null se nada estiver tocando).
-     * Usa o endpoint /me/player/currently-playing.
-     */
     public Track getCurrentlyPlayingTrack() {
         log.info("Buscando música tocando AGORA no Spotify...");
 
-        String accessToken = spotifyAuthService.getAccessToken();
+        // ... (código de request)
 
+        String accessToken = spotifyAuthService.getAccessToken();
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(accessToken);
-
         HttpEntity<Void> entity = new HttpEntity<>(headers);
 
         ResponseEntity<SpotifyCurrentlyPlayingResponse> response =
@@ -129,23 +131,21 @@ public class SpotifyService {
                         SpotifyCurrentlyPlayingResponse.class
                 );
 
-        // Quando nada estiver tocando, Spotify costuma devolver 204 No Content
         if (response.getStatusCode() == HttpStatus.NO_CONTENT) {
             log.info("[SpotifyService] Nada tocando (204).");
             return null;
         }
 
         SpotifyCurrentlyPlayingResponse body = response.getBody();
+
         if (body == null || !body.isIs_playing() || body.getItem() == null) {
             log.info("[SpotifyService] Nada tocando ou resposta sem item.");
             return null;
         }
 
         SpotifyCurrentlyPlayingResponse.Item item = body.getItem();
-
         Track track = new Track();
 
-        // artista principal
         String artistName = "Unknown Artist";
         if (item.getArtists() != null && !item.getArtists().isEmpty()) {
             artistName = item.getArtists().get(0).getName();
@@ -154,20 +154,27 @@ public class SpotifyService {
         track.setArtist(artistName);
         track.setTitle(item.getName());
 
-        if (item.getAlbum() != null) {
-            track.setAlbum(item.getAlbum().getName());
+        // Álbum e Imagem (Usa Album, conforme seu DTO)
+        SpotifyCurrentlyPlayingResponse.Album albumDto = item.getAlbum();
+        if (albumDto != null) {
+            track.setAlbum(albumDto.getName());
+
+            // A chamada ao extractor aqui também depende dos logs acima para depurar
+            track.setAlbumImageUrl(AlbumImageExtractor.getCurrentlyPlayingAlbumImageUrl(albumDto));
         } else {
             track.setAlbum("Unknown Album");
         }
 
-        // Como o /currently-playing não traz um "played_at" pronto,
-        // usamos o instante atual como hora da reprodução.
         track.setPlayedAt(Instant.now());
-
         return track;
     }
 
-    // ✅ UMA PÁGINA do Spotify
+    // ----------------------------------------------------------------------------------
+    // MÉTODOS PLACEHOLDERS (MANTIDOS)
+    // ----------------------------------------------------------------------------------
+
+    // ... (Métodos auxiliares)
+
     private List<Track> callRecentlyPlayed(Instant after) {
         try {
             String url = "https://api.spotify.com/v1/me/player/recently-played?limit=50";
@@ -175,17 +182,9 @@ public class SpotifyService {
                 url += "&after=" + after.toEpochMilli();
             }
 
-            // 1) pega token do jeito que tu já faz hoje:
             String accessToken = getAccessTokenSomehow();
-            // ^^^ substitui pelo teu código atual
-
-            // 2) faz request do jeito que tu já faz hoje:
             String json = doGet(url, accessToken);
-            // ^^^ substitui pelo teu código atual
-
-            // 3) parseia com teu parser atual:
             return parseRecentlyPlayedJson(json);
-            // ^^^ literalmente copia a lógica do teu getRecentlyPlayed()
 
         } catch (Exception e) {
             e.printStackTrace();
@@ -193,11 +192,7 @@ public class SpotifyService {
         }
     }
 
-    // placeholders pra tu mapear pro teu código:
     private String getAccessTokenSomehow() { throw new UnsupportedOperationException(); }
     private String doGet(String url, String token) { throw new UnsupportedOperationException(); }
     private List<Track> parseRecentlyPlayedJson(String json) { throw new UnsupportedOperationException(); }
-
-
-
 }

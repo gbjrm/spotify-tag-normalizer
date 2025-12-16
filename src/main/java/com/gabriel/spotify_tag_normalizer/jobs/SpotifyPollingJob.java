@@ -1,10 +1,13 @@
 package com.gabriel.spotify_tag_normalizer.jobs;
 
 import com.gabriel.spotify_tag_normalizer.Track;
+import com.gabriel.spotify_tag_normalizer.domain.LastPlayedCursor;
+import com.gabriel.spotify_tag_normalizer.domain.PendingTrack;
+import com.gabriel.spotify_tag_normalizer.normalizer.AlbumNormalizer;
 import com.gabriel.spotify_tag_normalizer.normalizer.TrackNormalizationService;
-import com.gabriel.spotify_tag_normalizer.spotify.LastPlayedStore;
+import com.gabriel.spotify_tag_normalizer.repository.LastPlayedCursorRepository;
+import com.gabriel.spotify_tag_normalizer.repository.PendingTrackRepository;
 import com.gabriel.spotify_tag_normalizer.spotify.SpotifyService;
-import com.gabriel.spotify_tag_normalizer.storage.PendingScrobbleStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,57 +17,75 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 public class SpotifyPollingJob {
 
     private static final Logger log = LoggerFactory.getLogger(SpotifyPollingJob.class);
 
+    private final AlbumNormalizer albumNormalizer;
+
     private final SpotifyService spotifyService;
     private final TrackNormalizationService trackNormalizationService;
-    private final PendingScrobbleStore pendingScrobbleStore;
-    private final LastPlayedStore lastPlayedStore;
 
-    // backfill pequeno pra garantir que não perde nada por delay do Spotify
+    // --- Repositórios JPA ---
+    private final PendingTrackRepository pendingTrackRepository;
+    private final LastPlayedCursorRepository cursorRepository;
+
     private static final Duration BACKFILL = Duration.ofMinutes(3);
 
-    public SpotifyPollingJob(SpotifyService spotifyService,
+    // ----------------------------------------------------------------------------------
+    // CONSTRUTOR
+    // ----------------------------------------------------------------------------------
+
+    /**
+     * Construtor que injeta todas as dependências do Spring.
+     */
+    public SpotifyPollingJob(AlbumNormalizer albumNormalizer, SpotifyService spotifyService,
                              TrackNormalizationService trackNormalizationService,
-                             PendingScrobbleStore pendingScrobbleStore,
-                             LastPlayedStore lastPlayedStore) {
+                             PendingTrackRepository pendingTrackRepository,
+                             LastPlayedCursorRepository cursorRepository) {
+        this.albumNormalizer = albumNormalizer;
         this.spotifyService = spotifyService;
         this.trackNormalizationService = trackNormalizationService;
-        this.pendingScrobbleStore = pendingScrobbleStore;
-        this.lastPlayedStore = lastPlayedStore;
+        this.pendingTrackRepository = pendingTrackRepository;
+        this.cursorRepository = cursorRepository;
     }
 
+    // ----------------------------------------------------------------------------------
+    // MÉTODO PRINCIPAL (@Scheduled)
+    // ----------------------------------------------------------------------------------
+
+    /**
+     * Método agendado (Polling) que é executado a cada 60 segundos (fixedDelay = 60_000).
+     */
     @Scheduled(fixedDelay = 60_000)
     public void captureNewPlays() {
         try {
+            // 1. CARREGAR CURSOR
+            long lastMillis = cursorRepository.findById(1L)
+                    .map(LastPlayedCursor::getLastPlayedAtMillis)
+                    .orElse(0L);
+
+            Instant lastProcessed = (lastMillis <= 0)
+                    ? null
+                    : Instant.ofEpochMilli(lastMillis);
+
+            // 2. BUSCAR E FILTRAR (Lógica de Janela)
             List<Track> recent = spotifyService.getRecentlyPlayed();
             if (recent.isEmpty()) {
                 log.info("[JOB] Nenhuma música recente.");
                 return;
             }
 
-            // cursor persistido (última música já processada)
-            long lastMillis = lastPlayedStore.loadLastPlayedAt();
-            Instant lastProcessed = (lastMillis <= 0)
-                    ? null
-                    : Instant.ofEpochMilli(lastMillis);
-
-            // cutoff pra buscar um pouco antes (backfill)
             Instant cutoff = (lastProcessed == null)
                     ? Instant.EPOCH
                     : lastProcessed.minus(BACKFILL);
 
-            // 1) pega do Spotify tudo dentro da janela (com backfill)
             List<Track> window = recent.stream()
                     .filter(t -> t.getPlayedAt() != null)
                     .filter(t -> t.getPlayedAt().isAfter(cutoff))
-                    .sorted(Comparator.comparing(Track::getPlayedAt)) // mais antigo -> mais novo
+                    .sorted(Comparator.comparing(Track::getPlayedAt))
                     .toList();
 
             if (window.isEmpty()) {
@@ -72,76 +93,107 @@ public class SpotifyPollingJob {
                 return;
             }
 
-            // O mais novo dentro da janela (usaremos pra avançar cursor sempre)
             Instant newestInWindow = window.get(window.size() - 1).getPlayedAt();
 
-            // 2) filtro HARD: só o que é realmente >= lastProcessed
-            // (>= evita perder empates de playedAt)
             List<Track> onlyNew = (lastProcessed == null)
                     ? window
                     : window.stream()
-                    .filter(t -> !t.getPlayedAt().isAfter(lastProcessed)) // >=
+                    .filter(t -> t.getPlayedAt().isAfter(lastProcessed))
                     .toList();
 
             if (onlyNew.isEmpty()) {
-                // mesmo sem nada novo, avança cursor para o mais novo da janela
-                lastPlayedStore.saveLastPlayedAt(newestInWindow);
+                updateCursor(newestInWindow);
                 log.info("[JOB] Nada novo desde a última execução. Cursor avançado: " + newestInWindow);
                 return;
             }
 
-            // normaliza só as novas
+            // 3. PROCESSAMENTO E SALVAMENTO
+
             List<Track> normalized = onlyNew.stream()
                     .map(trackNormalizationService::normalizeTrack)
                     .toList();
 
-            // dedupe contra o que já tá pendente (idempotência)
-            List<Track> currentPending = pendingScrobbleStore.loadPending();
-            Set<String> existingKeys = currentPending.stream()
-                    .map(this::key)
-                    .collect(Collectors.toSet());
+            int addedCount = 0;
+            for (Track track : normalized) {
 
-            List<Track> newOnes = normalized.stream()
-                    .filter(t -> existingKeys.add(key(t)))
-                    .toList();
 
-            if (newOnes.isEmpty()) {
-                // BUGFIX: se tudo já estava pendente, NÃO pode voltar no próximo tick
-                lastPlayedStore.saveLastPlayedAt(newestInWindow);
-                log.info("[JOB] Novas faixas já estavam pendentes (dedupe). Cursor avançado: " + newestInWindow);
-                return;
+                log.info("[DEBUG JOB] {} - {} | albumImageUrl={}",
+                        track.getArtist(), track.getTitle(), track.getAlbumImageUrl());
+
+                String generatedId = key(track);
+
+                // Deduping: Não salva se já existir
+                if (pendingTrackRepository.existsById(generatedId)) {
+                    log.info("[JOB] Duplicada ignorada: {}", track.getTitle());
+                    continue;
+                }
+
+                // Aplica a regra de Alias para o Álbum (usando o AlbumNormalizer)
+                String originalAlbum = track.getAlbum();
+                String correctedAlbum = albumNormalizer.normalizeAlbum(track);
+
+                // Converte e popula a Entidade Pendente
+                PendingTrack pendingTrack = new PendingTrack();
+                pendingTrack.setId(generatedId);
+                pendingTrack.setTrackName(track.getTitle());
+                pendingTrack.setArtistName(track.getArtist());
+                pendingTrack.setAlbumName(correctedAlbum);
+
+                // ⭐ NOVO CÓDIGO AQUI: Salva a URL da imagem
+                pendingTrack.setAlbumImageUrl(track.getAlbumImageUrl()); // <-- DESCOMENTADO/ADICIONADO
+
+                pendingTrack.setPlayedAt(track.getPlayedAt());
+                pendingTrack.setStatus("PENDING");
+
+                try {
+                    pendingTrackRepository.save(pendingTrack);
+                    addedCount++;
+                    log.info("[JOB] PENDENTE -> {} - {} ({}) Corrigido: {}",
+                            track.getArtist(), track.getTitle(), originalAlbum, correctedAlbum);
+                } catch (Exception e) {
+                    log.error("[JOB] FALHA NO SAVE DE TRACK: " + track.getTitle(), e);
+                }
             }
 
-            pendingScrobbleStore.appendPending(newOnes);
+            // 4. ATUALIZAÇÃO FINAL DO CURSOR
+            updateCursor(newestInWindow);
 
-            // atualiza cursor pro playedAt mais recente da janela
-            lastPlayedStore.saveLastPlayedAt(newestInWindow);
-
-            // LOG LIMPO: só as novas adicionadas
-            newOnes.forEach(t -> log.info(
-                    "[JOB] NOVA -> {} - {} ({}) at {}",
-                    t.getArtist(),
-                    t.getTitle(),
-                    t.getAlbum(),
-                    t.getPlayedAt()
-            ));
-
-            System.out.println("[JOB] Adicionadas ao pending: " + newOnes.size()
+            System.out.println("[JOB] Adicionadas ao pending: " + addedCount
                     + " | Cursor atualizado: " + newestInWindow);
 
         } catch (Exception e) {
-            log.info("[JOB] Erro ao capturar recentemente tocadas:");
-            e.printStackTrace();
+            log.error("[JOB] Erro fatal ao capturar recentemente tocadas:", e);
         }
     }
 
+    // ----------------------------------------------------------------------------------
+    // MÉTODOS AUXILIARES
+    // ----------------------------------------------------------------------------------
+
+    /**
+     * Gera uma chave primária composta e estável para a entidade PendingTrack.
+     */
     private String key(Track t) {
-        // chave mais estável: artista + título + álbum + playedAt
         return safe(t.getArtist()) + "||" + safe(t.getTitle()) + "||" + safe(t.getAlbum())
                 + "||" + t.getPlayedAt();
     }
 
+    /**
+     * Garante que uma String seja segura para ser usada em chaves.
+     */
     private String safe(String s) {
         return s == null ? "" : s.trim().toLowerCase();
     }
+
+    /**
+     * Método auxiliar para salvar o novo valor do cursor no banco de dados.
+     */
+    private void updateCursor(Instant newestInWindow) {
+        LastPlayedCursor cursor = cursorRepository.findById(1L).orElseGet(LastPlayedCursor::new);
+        cursor.setLastPlayedAtMillis(newestInWindow.toEpochMilli());
+        cursorRepository.save(cursor);
+    }
+
+
+
 }

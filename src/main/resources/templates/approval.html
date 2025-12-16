@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-br" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Aprovação de Scrobbles</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        .success { color: green; font-weight: bold; }
+        .pending-count { margin-bottom: 20px; font-size: 1.2em; }
+        .album-cover {
+            width: 50px;
+            height: 50px;
+            border-radius: 3px;
+            object-fit: cover;
+        }
+        .field-form {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>⭐ Aprovação Manual de Scrobbles</h1>
+
+<div class="pending-count">
+    <span th:text="${count}"></span> faixas Pendentes para Revisão.
+</div>
+
+<form action="/api/approval/approve-all" method="post">
+    <button type="submit" onclick="return confirm('Tem certeza que deseja APROVAR TODAS as faixas pendentes?');">
+        ✅ Aprovar TUDO
+    </button>
+</form>
+
+<h2>Faixas Pendentes</h2>
+
+<table>
+    <thead>
+    <tr>
+        <th>Capa</th>
+        <th>Artista</th>
+        <th>Música (Corrigida)</th>
+        <th>Álbum (Corrigido)</th>
+        <th>Tocado em</th>
+        <th>Ação</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr th:each="track : ${tracks}">
+        <!-- Capa -->
+        <td>
+            <img th:if="${track.albumImageUrl != null and !#strings.isEmpty(track.albumImageUrl)}"
+                 th:src="${track.albumImageUrl}"
+                 alt="Capa do Álbum"
+                 class="album-cover"/>
+        </td>
+
+        <!-- Artista -->
+        <td th:text="${track.artistName}">Artista</td>
+
+        <!-- MÚSICA (Corrigida) -->
+        <td>
+            <form th:action="@{'/approval-page/edit-title/' + ${track.id}}"
+                  method="post"
+                  class="field-form">
+                <input type="text"
+                       name="trackTitle"
+                       th:value="${track.trackName}"
+                       style="flex-grow: 1;"/>
+                <button type="submit" title="Salvar apenas o nome da música">
+                    Salvar
+                </button>
+            </form>
+        </td>
+
+        <!-- ÁLBUM (Corrigido) -->
+        <td>
+            <form th:action="@{'/approval-page/edit-album/' + ${track.id}}"
+                  method="post"
+                  style="display: flex; flex-direction: column; gap: 4px;">
+
+                <!-- Nome do álbum corrigido -->
+                <input type="text"
+                       name="albumName"
+                       th:value="${track.albumName}"
+                       style="flex-grow: 1; margin-right: 10px;"/>
+
+                <!-- Botões de escopo -->
+                <div style="display: flex; gap: 6px; margin-top: 4px;">
+                    <!-- 1) Só esta faixa (TrackPreferredAlbum) -->
+                    <button type="submit"
+                            name="scope"
+                            value="track"
+                            title="Usar este álbum apenas para esta faixa"
+                            style="padding: 3px 8px;">
+                        Só esta faixa
+                    </button>
+
+                    <!-- 2) Todas as faixas deste álbum (AlbumAlias) -->
+                    <button type="submit"
+                            name="scope"
+                            value="album"
+                            title="Usar este álbum para todas as faixas deste álbum"
+                            style="padding: 3px 8px;">
+                        Todas as faixas deste álbum
+                    </button>
+                </div>
+
+                <small style="color:#555; margin-top: 2px;">
+                    • <strong>Só esta faixa</strong> = regra por faixa<br/>
+                    • <strong>Todas as faixas deste álbum</strong> = regra global de álbum
+                </small>
+            </form>
+        </td>
+
+        <!-- Data / hora -->
+        <td th:text="${#temporals.format(track.playedAt, 'dd/MM/yyyy HH:mm:ss')}">Data</td>
+
+        <!-- Botão APROVAR -->
+        <td>
+            <form th:action="@{'/api/approval/approve/' + ${track.id}}"
+                  method="post"
+                  style="display: inline;">
+                <button type="submit"
+                        onclick="return confirm('Aprovar esta faixa?');"
+                        style="background-color: #28a745; color: white;">
+                    Aprovar
+                </button>
+            </form>
+        </td>
+    </tr>
+    </tbody>
+</table>
+
+<p th:if="${tracks.isEmpty()}">Nenhuma faixa pendente no momento.</p>
+
+</body>
+</html>

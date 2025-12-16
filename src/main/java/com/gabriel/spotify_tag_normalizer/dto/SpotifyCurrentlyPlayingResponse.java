@@ -2,17 +2,20 @@ package com.gabriel.spotify_tag_normalizer.dto;
 
 import java.util.List;
 
+// ⭐ GARANTA QUE com.gabriel.spotify_tag_normalizer.dto.Image EXISTA
+// Se a imagem for importada de java.awt, isso causará erros de getUrl()
+// import com.gabriel.spotify_tag_normalizer.dto.Image;
+
 /**
- * DTO mínimo para o endpoint:
- *   GET https://api.spotify.com/v1/me/player/currently-playing
+ * DTO para o endpoint: /me/player/currently-playing
  */
 public class SpotifyCurrentlyPlayingResponse {
 
     private boolean is_playing;
-    private Long progress_ms;
     private Item item;
+    // ... outros campos (progress_ms)
 
-    public boolean isIs_playing() {
+    public boolean isIs_playing() { // ⭐ Resolve o erro 'isIs_playing()'
         return is_playing;
     }
 
@@ -20,15 +23,7 @@ public class SpotifyCurrentlyPlayingResponse {
         this.is_playing = is_playing;
     }
 
-    public Long getProgress_ms() {
-        return progress_ms;
-    }
-
-    public void setProgress_ms(Long progress_ms) {
-        this.progress_ms = progress_ms;
-    }
-
-    public Item getItem() {
+    public Item getItem() { // ⭐ Resolve o erro 'getItem()'
         return item;
     }
 
@@ -39,19 +34,9 @@ public class SpotifyCurrentlyPlayingResponse {
     // ----------------- inner classes -----------------
 
     public static class Item {
-        private String id;
         private String name;
         private Album album;
         private List<Artist> artists;
-        private Long duration_ms;
-
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
 
         public String getName() {
             return name;
@@ -69,25 +54,18 @@ public class SpotifyCurrentlyPlayingResponse {
             this.album = album;
         }
 
-        public List<Artist> getArtists() {
+        public List<Artist> getArtists() { // Resolve 'getArtists()'
             return artists;
         }
 
         public void setArtists(List<Artist> artists) {
             this.artists = artists;
         }
-
-        public Long getDuration_ms() {
-            return duration_ms;
-        }
-
-        public void setDuration_ms(Long duration_ms) {
-            this.duration_ms = duration_ms;
-        }
     }
 
     public static class Album {
-        private String name;
+        private String name; // ⭐ Adicionado (Resolve 'getName()' em SpotifyService)
+        private List<Image> images; // Lista de imagens (Assume que List<Image> é usado)
 
         public String getName() {
             return name;
@@ -95,18 +73,20 @@ public class SpotifyCurrentlyPlayingResponse {
 
         public void setName(String name) {
             this.name = name;
+        }
+
+        public List<Image> getImages() { // Resolve o erro 'getImages()'
+            return images;
+        }
+
+        public void setImages(List<Image> images) {
+            this.images = images;
         }
     }
 
     public static class Artist {
         private String name;
-
-        public String getName() {
-            return name;
-        }
-
-        public void setName(String name) {
-            this.name = name;
-        }
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
     }
 }

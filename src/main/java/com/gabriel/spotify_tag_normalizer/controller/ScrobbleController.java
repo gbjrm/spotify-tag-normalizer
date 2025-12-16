@@ -1,6 +1,11 @@
 package com.gabriel.spotify_tag_normalizer.controller;
 
-import com.gabriel.spotify_tag_normalizer.Track;
+// REMOVA este import:
+// import com.gabriel.spotify_tag_normalizer.Track;
+
+// ADICIONE este import (assumindo que sua entidade PendingTrack está em .domain):
+import com.gabriel.spotify_tag_normalizer.domain.PendingTrack;
+
 import com.gabriel.spotify_tag_normalizer.lastfm.PendingScrobbleProcessor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,18 +20,16 @@ public class ScrobbleController {
     public ScrobbleController(PendingScrobbleProcessor pendingScrobbleProcessor) {
         this.pendingScrobbleProcessor = pendingScrobbleProcessor;
     }
+    // ... (restante do construtor)
 
     // Ver o que está no pending_scrobbles.json
     @GetMapping("/pending")
-    public ResponseEntity<List<Track>> getPending() {
-        List<Track> pending = pendingScrobbleProcessor.loadPending();
+    public ResponseEntity<List<PendingTrack>> getPending() {
+
+        // CORREÇÃO: Chamar o método correto para buscar PENDING
+        List<PendingTrack> pending = pendingScrobbleProcessor.loadPendingForApproval();
+
         return ResponseEntity.ok(pending);
     }
-
-    // Disparar scrobble de tudo que está pendente
-    @PostMapping("/scrobble/pending")
-    public ResponseEntity<String> scrobblePending() {
-        pendingScrobbleProcessor.scrobbleAllPending();
-        return ResponseEntity.ok("Scrobble disparado para todas as músicas pendentes (veja os logs).");
-    }
+    // ... (o método scrobblePending() não precisa de mudança)
 }

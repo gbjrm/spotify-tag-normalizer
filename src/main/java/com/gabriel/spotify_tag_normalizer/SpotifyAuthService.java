@@ -1,6 +1,9 @@
 package com.gabriel.spotify_tag_normalizer;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.gabriel.spotify_tag_normalizer.spotify.SpotifyService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,7 @@ public class SpotifyAuthService {
     private final RestTemplate restTemplate = new RestTemplate();
     private final String clientId;
     private final String clientSecret;
+    private static final Logger log = LoggerFactory.getLogger(SpotifyService.class);
 
     // Refresh token fixo (vem daquele POST que você fez)
     private String refreshToken;
@@ -79,7 +83,7 @@ public class SpotifyAuthService {
             this.refreshToken = json.get("refresh_token").asText();
         }
 
-        System.out.println("Novo access token obtido. Expira em " + expiresIn + " segundos.");
+        log.info("Novo access token obtido. Expira em " + expiresIn + " segundos.");
     }
 
 }

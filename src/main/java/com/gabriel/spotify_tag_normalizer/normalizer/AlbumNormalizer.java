@@ -31,6 +31,12 @@ public class AlbumNormalizer {
         registerAlbumRule("Rina Sawayama", "SAWAYAMA", "SAWAYAMA (Deluxe Edition)");
         registerAlbumRule("Miley Cyrus", "Something Beautiful", "Something Beautiful (Deluxe)");
 
+        registerAlbumRule("Charli xcx", "CRASH", "CRASH (Deluxe)");
+
+        registerAlbumRule("Tove Lo", "Dirt Femme", "Dirt Femme (Extended Cut)");
+
+        registerAlbumRule("Tove Lo", "Sunshine Kitty", "Sunshine Kitty (Paw Prints Edition)");
+
 
     }
 
